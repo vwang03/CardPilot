@@ -36,8 +36,8 @@ create table if not exists public.merchant_category_map (
   merchant_domain text,
   merchant_name text not null,
   category text not null,
-  confidence numeric not null default 0.7,
-  source text not null default 'heuristic',
+  confidence numeric not null default 0.45,
+  source text not null default 'ai',
   created_at timestamptz not null default now()
 );
 

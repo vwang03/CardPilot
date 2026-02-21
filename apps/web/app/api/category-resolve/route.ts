@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import {
   classifyCategoryWithAi,
-  heuristicCategoryForDomain,
   type CardCategory,
   type CategoryPrediction
 } from "@cardpilot/shared"
@@ -10,6 +9,7 @@ import { getServerSupabaseAdminClient, getServerSupabaseAuthClient } from "../..
 type ResolvePayload = {
   domain?: string
   pageText?: string
+  mcc?: string | number
 }
 
 type AuthState = {
@@ -30,11 +30,61 @@ const CACHE_WRITEBACK_THRESHOLD = 0.8
 const DEFAULT_CATEGORY: CategoryPrediction = {
   category: "other",
   confidence: 0.45,
-  source: "heuristic"
+  source: "ai"
 }
 
 function normalizeDomain(domain: string): string {
   return domain.trim().toLowerCase().replace(/^www\./, "")
+}
+
+function parseMccCode(value: unknown): number | null {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string"
+        ? Number.parseInt(value.trim(), 10)
+        : Number.NaN
+
+  if (!Number.isInteger(parsed)) return null
+  if (parsed < 1_000 || parsed > 9_999) return null
+  return parsed
+}
+
+function mapMccToCategory(mcc: number): CardCategory {
+  if ((mcc >= 3000 && mcc <= 3999) || mcc === 4112 || mcc === 4121 || mcc === 4511 || mcc === 4722 || mcc === 4789) {
+    return "travel"
+  }
+
+  if (mcc === 5811 || mcc === 5812 || mcc === 5813 || mcc === 5814) {
+    return "dining"
+  }
+
+  if (mcc === 5411 || mcc === 5422 || mcc === 5441 || mcc === 5451 || mcc === 5462 || mcc === 5499) {
+    return "grocery"
+  }
+
+  if (mcc === 5172 || mcc === 5541 || mcc === 5542 || mcc === 5983) {
+    return "gas"
+  }
+
+  if (mcc === 5122 || mcc === 5912) {
+    return "drugstore"
+  }
+
+  if (mcc === 5964 || mcc === 5965 || mcc === 5966 || mcc === 5967 || mcc === 5968 || mcc === 5969) {
+    return "online_retail"
+  }
+
+  return "other"
+}
+
+function predictionFromMcc(mcc: number): CategoryPrediction {
+  const category = mapMccToCategory(mcc)
+  return {
+    category,
+    confidence: category === "other" ? 0.62 : 0.9,
+    source: "mcc_api"
+  }
 }
 
 function isCardCategory(value: unknown): value is CardCategory {
@@ -53,7 +103,6 @@ function normalizePrediction(input: unknown): CategoryPrediction | null {
   const source = raw.source
   const safeSource =
     source === "ai" ||
-    source === "heuristic" ||
     source === "mcc_api" ||
     source === "override" ||
     source === "cache"
@@ -187,7 +236,15 @@ async function resolveMccFallback(domain: string): Promise<CategoryPrediction | 
       source: "mcc_api"
     })
 
-    return normalized
+    if (normalized) {
+      return normalized
+    }
+
+    const fallbackMcc = parseMccCode(parsed?.mcc ?? parsed?.merchantCategoryCode)
+    if (fallbackMcc) {
+      return predictionFromMcc(fallbackMcc)
+    }
+    return null
   } catch {
     return null
   } finally {
@@ -209,6 +266,7 @@ export async function POST(request: NextRequest) {
 
   const domain = normalizeDomain(payload.domain)
   const pageText = typeof payload.pageText === "string" ? payload.pageText.slice(0, 20_000) : ""
+  const payloadMcc = parseMccCode(payload.mcc)
 
   const authState = await authenticateRequest(request)
   const requireAuth = process.env.CATEGORY_RESOLVE_REQUIRE_AUTH === "true"
@@ -235,7 +293,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(override)
   }
 
-  const heuristicPrediction = normalizePrediction(heuristicCategoryForDomain(domain)) ?? DEFAULT_CATEGORY
+  if (payloadMcc) {
+    const mccPrediction = predictionFromMcc(payloadMcc)
+    await writeBackMerchantMap(domain, mccPrediction)
+    return NextResponse.json(mccPrediction)
+  }
+
   const aiPrediction = normalizePrediction(
     await classifyCategoryWithAi({
       domain,
@@ -243,7 +306,7 @@ export async function POST(request: NextRequest) {
     })
   )
 
-  let finalPrediction = aiPrediction ?? heuristicPrediction
+  let finalPrediction = aiPrediction ?? DEFAULT_CATEGORY
 
   if (finalPrediction.confidence < 0.6) {
     const mccPrediction = await resolveMccFallback(domain)

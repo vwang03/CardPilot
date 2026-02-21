@@ -37,4 +37,6 @@ CardPilot helps shoppers optimize their credit cards at checkout.
 - Extension syncs `user_cards` from Supabase to `chrome.storage.sync` after sign-in.
 - Content script logs recommendation events through the background service worker.
 - Category detection uses extension-local AI fallback and can call web API resolver (`/api/category-resolve`) when configured.
-- Resolver precedence: merchant override -> AI -> MCC fallback -> heuristic.
+- Resolver precedence: merchant override -> request MCC -> AI -> MCC fallback -> default (`other`).
+- `/api/category-resolve` also accepts optional `mcc` in the request body; when provided, MCC mapping is used to set rewards category directly.
+- MCC fallback responders can return either `{ category, confidence }` or `{ mcc }` / `{ merchantCategoryCode }`.

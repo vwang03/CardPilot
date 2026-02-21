@@ -1,14 +1,17 @@
 import {
+  CARD_CATALOG_BY_KEY,
+  CPP_BY_CURRENCY,
   classifyCategoryWithAi,
   generateExplanationWithAi,
   recommendCards,
-  type CategoryPrediction,
   type CardCategory,
+  type CategoryPrediction,
   type UserCard
 } from "@cardpilot/shared"
 import { getAuthConfig, getStoredSession } from "./supabase"
 
 const WIDGET_ID = "cardpilot-widget"
+let cleanupWidgetRuntime: (() => void) | null = null
 
 const demoCards: UserCard[] = [
   { cardKey: "chase_sapphire_reserve" },
@@ -78,30 +81,155 @@ function detectMerchantName(): string | undefined {
   return title.split("|")[0]?.trim()
 }
 
-function detectAmount(): number | undefined {
-  const bodyText = document.body.innerText
-  const matches = bodyText.match(/\$\s?([0-9,]+(?:\.[0-9]{2})?)/g)
-  if (!matches || matches.length === 0) return undefined
-  const last = matches[matches.length - 1]
-  const numeric = Number(last.replace(/[^0-9.]/g, ""))
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined
+function extractUsdAmounts(text: string): number[] {
+  const matches = text.match(/\$\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/g) ?? []
+  return matches
+    .map((token) => Number(token.replace(/[^0-9.]/g, "")))
+    .filter((value) => Number.isFinite(value) && value > 0)
 }
 
-function makeWidgetContainer(): HTMLElement {
-  const container = document.createElement("aside")
-  container.id = WIDGET_ID
-  container.style.position = "fixed"
-  container.style.right = "20px"
-  container.style.bottom = "20px"
-  container.style.width = "320px"
-  container.style.background = "#fffdf8"
-  container.style.border = "1px solid #e5dccf"
-  container.style.borderRadius = "12px"
-  container.style.padding = "14px"
-  container.style.zIndex = "2147483647"
-  container.style.boxShadow = "0 10px 24px rgba(0,0,0,0.12)"
-  container.style.fontFamily = "Avenir Next, Segoe UI, sans-serif"
-  return container
+function maxAmountFromText(text: string): number | undefined {
+  const amounts = extractUsdAmounts(text)
+  if (amounts.length === 0) return undefined
+  return Math.max(...amounts)
+}
+
+function collectScopedTotalCandidates(): number[] {
+  const candidates: number[] = []
+
+  const summarySelectors = [
+    '[aria-label*="total" i]',
+    '[data-testid*="total" i]',
+    '[class*="total" i]',
+    '[id*="total" i]',
+    '[class*="summary" i]',
+    '[id*="summary" i]'
+  ]
+
+  for (const selector of summarySelectors) {
+    for (const node of Array.from(document.querySelectorAll(selector)).slice(0, 40)) {
+      const amount = maxAmountFromText(node.textContent ?? "")
+      if (typeof amount === "number") candidates.push(amount)
+    }
+  }
+
+  const labelRegex = /^(order total|grand total|total|amount due|total due)$/i
+  const labelNodes = Array.from(document.querySelectorAll("div, span, p, dt, dd, strong, h1, h2, h3, h4")).slice(0, 500)
+  for (const node of labelNodes) {
+    const text = (node.textContent ?? "").trim()
+    if (!labelRegex.test(text)) continue
+
+    const siblingText = `${(node.nextElementSibling?.textContent ?? "").trim()} ${(node.previousElementSibling?.textContent ?? "").trim()}`
+    const siblingAmount = maxAmountFromText(siblingText)
+    if (typeof siblingAmount === "number") {
+      candidates.push(siblingAmount)
+    }
+
+    const parentAmount = maxAmountFromText(node.parentElement?.textContent ?? "")
+    if (typeof parentAmount === "number") {
+      candidates.push(parentAmount)
+    }
+  }
+
+  return candidates
+}
+
+function detectAmount(): number | undefined {
+  const scopedCandidates = collectScopedTotalCandidates()
+  if (scopedCandidates.length > 0) {
+    return Math.max(...scopedCandidates)
+  }
+
+  const pageMax = maxAmountFromText(document.body.innerText.slice(0, 30_000))
+  return pageMax
+}
+
+function makeWidgetContainer(): { host: HTMLElement; panel: HTMLElement } {
+  const host = document.createElement("div")
+  host.id = WIDGET_ID
+  host.style.all = "initial"
+  host.style.display = "block"
+  host.style.boxSizing = "border-box"
+
+  const shadowRoot = host.attachShadow({ mode: "open" })
+  const panel = document.createElement("div")
+  panel.style.all = "initial"
+  panel.style.display = "block"
+  panel.style.fontFamily = "Avenir Next, Segoe UI, sans-serif"
+  panel.style.lineHeight = "1.4"
+  panel.style.fontSize = "14px"
+  panel.style.color = "#2f2a24"
+  panel.style.boxSizing = "border-box"
+  panel.style.width = "100%"
+  panel.style.height = "100%"
+  shadowRoot.appendChild(panel)
+  return { host, panel }
+}
+
+function applyWidgetLayout(host: HTMLElement, panel: HTMLElement, minimized: boolean) {
+  host.style.position = "fixed"
+  host.style.zIndex = "2147483647"
+  panel.style.background = "#fffdf8"
+  panel.style.border = "1px solid #e5dccf"
+  panel.style.boxShadow = "0 10px 24px rgba(0,0,0,0.12)"
+
+  if (minimized) {
+    host.style.right = "0"
+    host.style.bottom = "20px"
+    host.style.width = "auto"
+    host.style.maxWidth = "90vw"
+    panel.style.borderRadius = "10px 0 0 10px"
+    panel.style.padding = "8px 10px"
+    return
+  }
+
+  host.style.right = "20px"
+  host.style.bottom = "20px"
+  host.style.width = "320px"
+  host.style.maxWidth = "calc(100vw - 32px)"
+  panel.style.borderRadius = "12px"
+  panel.style.padding = "14px"
+}
+
+function formatRewardValue(cardKey: string, estimatedPoints: number, estimatedValueUsd: number): string {
+  const rewardCurrency = CARD_CATALOG_BY_KEY.get(cardKey)?.rewardCurrency
+  if (rewardCurrency && rewardCurrency !== "CASHBACK") {
+    return `${estimatedPoints.toFixed(0)} pts (~$${estimatedValueUsd.toFixed(2)})`
+  }
+  return `$${estimatedValueUsd.toFixed(2)}`
+}
+
+function debugLogCardValues(cards: UserCard[], category: CardCategory, amount: number) {
+  const rows = cards
+    .map((userCard) => {
+      const catalog = CARD_CATALOG_BY_KEY.get(userCard.cardKey)
+      if (!catalog) return null
+
+      const multiplier =
+        userCard.customMultipliers?.[category] ??
+        catalog.multipliers[category] ??
+        userCard.customMultipliers?.other ??
+        catalog.multipliers.other ??
+        1
+      const estimatedPoints = amount * multiplier
+      const estimatedValueUsd = estimatedPoints * CPP_BY_CURRENCY[catalog.rewardCurrency]
+
+      return {
+        card: userCard.nickname || catalog.displayName,
+        cardKey: userCard.cardKey,
+        multiplier,
+        estimatedPoints: Number(estimatedPoints.toFixed(2)),
+        estimatedValueUsd: Number(estimatedValueUsd.toFixed(2))
+      }
+    })
+    .filter((row): row is NonNullable<typeof row> => row !== null)
+    .sort((a, b) => b.estimatedValueUsd - a.estimatedValueUsd)
+
+  console.groupCollapsed(
+    `[CardPilot] Card value debug | domain=${window.location.hostname} | category=${category} | amount=$${amount.toFixed(2)}`
+  )
+  console.table(rows)
+  console.groupEnd()
 }
 
 function renderCategoryChoices(container: HTMLElement, onConfirm: (category: CardCategory) => void) {
@@ -125,81 +253,196 @@ function renderCategoryChoices(container: HTMLElement, onConfirm: (category: Car
 }
 
 async function createWidget() {
+  if (cleanupWidgetRuntime) {
+    cleanupWidgetRuntime()
+    cleanupWidgetRuntime = null
+  }
+
   const existing = document.getElementById(WIDGET_ID)
   if (existing) existing.remove()
 
-  const container = makeWidgetContainer()
-  container.innerHTML = "<strong>CardPilot</strong><p style='margin-top:10px'>Analyzing checkout...</p>"
-  document.body.appendChild(container)
+  const { host, panel } = makeWidgetContainer()
+  panel.innerHTML = "<strong>CardPilot</strong><p style='margin-top:10px'>Analyzing checkout...</p>"
+  document.documentElement.appendChild(host)
 
   const domain = window.location.hostname
-  const amount = detectAmount()
   const cards = await loadUserCards()
   const pageText = document.body.innerText.slice(0, 5000)
   const basePrediction = await resolveCategory(domain, pageText)
+  let isMinimized = false
+  let activePrediction: CategoryPrediction = basePrediction
+  let activeConfirmedCategory: CardCategory | undefined
+  let lastDetectedAmount: number | null = null
+  let renderInFlight = false
+  let rerenderQueued = false
+  let destroyed = false
+  let amountWatcherInterval: number | null = null
+  let mutationCheckTimer: number | null = null
+  let amountMutationObserver: MutationObserver | null = null
 
-  const runRecommendation = async (prediction: CategoryPrediction, confirmedCategory?: CardCategory) => {
-    const recommendation = recommendCards({
-      category: prediction.category,
-      confidence: prediction.confidence,
-      amount,
-      cards
-    })
+  const queueRecommendation = (prediction: CategoryPrediction, confirmedCategory?: CardCategory) => {
+    activePrediction = prediction
+    activeConfirmedCategory = confirmedCategory
 
-    const explanation = await generateExplanationWithAi({
-      recommendation,
-      category: prediction.category,
-      confidence: prediction.confidence
-    })
-
-    const lowConfidence = prediction.confidence < 0.8
-    const badge = lowConfidence
-      ? `<span style="background:#fff1c8;color:#5f4d00;padding:2px 8px;border-radius:999px;font-size:12px;">Low confidence (${Math.round(prediction.confidence * 100)}%)</span>`
-      : `<span style="background:#dff6e4;color:#0b5d31;padding:2px 8px;border-radius:999px;font-size:12px;">High confidence</span>`
-
-    const alternativesMarkup = recommendation.alternatives
-      .map((alt) => `<li>${alt.displayName}: $${alt.estimatedValueUsd.toFixed(2)}</li>`)
-      .join("")
-
-    const confirmedText = confirmedCategory
-      ? `<div style="margin-top:8px;font-size:12px;color:#0b5d31;">Category confirmed: <strong>${confirmedCategory.replace("_", " ")}</strong></div>`
-      : ""
-
-    const showChoices = prediction.confidence < 0.6 && !confirmedCategory
-
-    container.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <strong style="font-size:16px;">CardPilot</strong>
-        ${badge}
-      </div>
-      <p style="margin:10px 0 6px;font-size:14px;line-height:1.35;">${explanation}</p>
-      <div style="font-size:13px;color:#6e6658;">Top card: <strong>${recommendation.top.displayName}</strong></div>
-      <div style="font-size:13px;color:#6e6658;">Estimated value: <strong>$${recommendation.top.estimatedValueUsd.toFixed(2)}</strong></div>
-      ${recommendation.alternatives.length > 0 ? `<div style="margin-top:8px;font-size:13px;"><strong>Also strong:</strong><ul style="margin:6px 0 0 18px;padding:0;">${alternativesMarkup}</ul></div>` : ""}
-      ${showChoices ? `<div style="margin-top:10px;"><div style="font-size:12px;margin-bottom:6px;color:#6e6658;">Confirm purchase category</div><div id="cardpilot-category-choices" style="display:flex;flex-wrap:wrap;gap:6px;"></div></div>` : ""}
-      ${confirmedText}
-    `
-
-    if (showChoices) {
-      renderCategoryChoices(container, (category) => {
-        void runRecommendation({ category, confidence: 1, source: "ai" }, category)
-      })
+    if (renderInFlight) {
+      rerenderQueued = true
+      return
     }
 
-    chrome.runtime.sendMessage({
-      type: "log_recommendation_event",
-      payload: {
-        merchantName: detectMerchantName(),
-        merchantDomain: domain,
-        detectedCategory: confirmedCategory ?? prediction.category,
-        confidence: prediction.confidence,
-        recommendedCardKey: recommendation.top.cardKey,
-        alternatives: recommendation.alternatives.map((card) => card.cardKey)
-      }
-    })
+    void runRecommendation(prediction, confirmedCategory)
   }
 
-  await runRecommendation(basePrediction)
+  const runRecommendation = async (prediction: CategoryPrediction, confirmedCategory?: CardCategory) => {
+    if (destroyed) return
+    renderInFlight = true
+    try {
+      const detectedAmount = detectAmount()
+      if (typeof detectedAmount === "number") {
+        lastDetectedAmount = detectedAmount
+      }
+      const amount = typeof detectedAmount === "number" ? detectedAmount : 1
+
+      const recommendation = recommendCards({
+        category: prediction.category,
+        confidence: prediction.confidence,
+        amount,
+        cards
+      })
+      debugLogCardValues(cards, prediction.category, amount)
+
+      const explanation = await generateExplanationWithAi({
+        recommendation,
+        category: prediction.category,
+        confidence: prediction.confidence
+      })
+
+      const lowConfidence = prediction.confidence < 0.8
+      const badge = lowConfidence
+        ? `<span style="background:#fff1c8;color:#5f4d00;padding:2px 8px;border-radius:999px;font-size:12px;">Low confidence (${Math.round(prediction.confidence * 100)}%)</span>`
+        : `<span style="background:#dff6e4;color:#0b5d31;padding:2px 8px;border-radius:999px;font-size:12px;">High confidence</span>`
+
+      const alternativesMarkup = recommendation.alternatives
+        .map((alt) => `<li>${alt.displayName}: ${formatRewardValue(alt.cardKey, alt.estimatedPoints, alt.estimatedValueUsd)}</li>`)
+        .join("")
+
+      const confirmedText = confirmedCategory
+        ? `<div style="margin-top:8px;font-size:12px;color:#0b5d31;">Category confirmed: <strong>${confirmedCategory.replace("_", " ")}</strong></div>`
+        : ""
+
+      const showChoices = prediction.confidence < 0.6 && !confirmedCategory
+      applyWidgetLayout(host, panel, isMinimized)
+
+      if (isMinimized) {
+        panel.innerHTML = `
+          <button id="cardpilot-expand" type="button" style="border:none;background:transparent;color:#3b3328;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
+            <span style="font-size:14px;">◀</span>
+            <span>CardPilot</span>
+          </button>
+        `
+        const expandButton = panel.querySelector("#cardpilot-expand")
+        expandButton?.addEventListener("click", () => {
+          isMinimized = false
+          queueRecommendation(activePrediction, activeConfirmedCategory)
+        })
+        return
+      }
+
+      panel.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong style="font-size:16px;">CardPilot</strong>
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${badge}
+            <button id="cardpilot-minimize" type="button" aria-label="Minimize CardPilot widget" style="border:1px solid #d9d0c4;background:#fff;border-radius:6px;padding:0 6px;height:22px;cursor:pointer;color:#6e6658;font-size:14px;line-height:1;">−</button>
+          </div>
+        </div>
+        <div style="margin-top:10px;padding:10px;border:1px solid #d8ccb8;border-radius:10px;background:#fff7e8;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#6e6658;">Top card</div>
+          <div style="margin-top:4px;font-size:17px;line-height:1.2;font-weight:700;color:#2a241d;">${recommendation.top.displayName}</div>
+          <div style="margin-top:4px;font-size:13px;color:#5a5247;">Estimated rewards: <strong>${formatRewardValue(
+            recommendation.top.cardKey,
+            recommendation.top.estimatedPoints,
+            recommendation.top.estimatedValueUsd
+          )}</strong></div>
+        </div>
+        <p style="margin:10px 0 6px;font-size:14px;line-height:1.35;">${explanation}</p>
+        ${recommendation.alternatives.length > 0 ? `<div style="margin-top:8px;font-size:13px;"><strong>Also strong:</strong><ul style="margin:6px 0 0 18px;padding:0;">${alternativesMarkup}</ul></div>` : ""}
+        ${showChoices ? `<div style="margin-top:10px;"><div style="font-size:12px;margin-bottom:6px;color:#6e6658;">Confirm purchase category</div><div id="cardpilot-category-choices" style="display:flex;flex-wrap:wrap;gap:6px;"></div></div>` : ""}
+        ${confirmedText}
+      `
+
+      const minimizeButton = panel.querySelector("#cardpilot-minimize")
+      minimizeButton?.addEventListener("click", () => {
+        isMinimized = true
+        queueRecommendation(activePrediction, activeConfirmedCategory)
+      })
+
+      if (showChoices) {
+        renderCategoryChoices(panel, (category) => {
+          queueRecommendation({ category, confidence: 1, source: "ai" }, category)
+        })
+      }
+
+      chrome.runtime.sendMessage({
+        type: "log_recommendation_event",
+        payload: {
+          merchantName: detectMerchantName(),
+          merchantDomain: domain,
+          detectedCategory: confirmedCategory ?? prediction.category,
+          confidence: prediction.confidence,
+          recommendedCardKey: recommendation.top.cardKey,
+          alternatives: recommendation.alternatives.map((card) => card.cardKey)
+        }
+      })
+    } catch {
+      panel.innerHTML = "<strong>CardPilot</strong><p style='margin-top:10px'>Unable to refresh recommendation right now.</p>"
+    } finally {
+      renderInFlight = false
+      if (rerenderQueued && !destroyed) {
+        rerenderQueued = false
+        queueRecommendation(activePrediction, activeConfirmedCategory)
+      }
+    }
+  }
+
+  const maybeRefreshForAmountChange = () => {
+    if (destroyed) return
+    const nextAmount = detectAmount()
+    if (typeof nextAmount !== "number") return
+    if (lastDetectedAmount === null || Math.abs(nextAmount - lastDetectedAmount) >= 0.01) {
+      queueRecommendation(activePrediction, activeConfirmedCategory)
+    }
+  }
+
+  amountWatcherInterval = window.setInterval(() => {
+    maybeRefreshForAmountChange()
+  }, 1500)
+
+  amountMutationObserver = new MutationObserver(() => {
+    if (mutationCheckTimer !== null) return
+    mutationCheckTimer = window.setTimeout(() => {
+      mutationCheckTimer = null
+      maybeRefreshForAmountChange()
+    }, 250)
+  })
+  amountMutationObserver.observe(document.body, { childList: true, subtree: true, characterData: true })
+
+  cleanupWidgetRuntime = () => {
+    destroyed = true
+    if (mutationCheckTimer !== null) {
+      window.clearTimeout(mutationCheckTimer)
+      mutationCheckTimer = null
+    }
+    if (amountWatcherInterval !== null) {
+      window.clearInterval(amountWatcherInterval)
+      amountWatcherInterval = null
+    }
+    if (amountMutationObserver) {
+      amountMutationObserver.disconnect()
+      amountMutationObserver = null
+    }
+  }
+
+  queueRecommendation(basePrediction)
 }
 
 async function resolveCategory(domain: string, pageText: string): Promise<CategoryPrediction> {
