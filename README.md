@@ -22,9 +22,14 @@ CardPilot helps shoppers optimize their credit cards at checkout.
    - `npm run build -w @cardpilot/extension`
 5. Load unpacked extension from:
    - `apps/extension/dist`
+6. Open extension popup and configure:
+   - Supabase URL
+   - Supabase anon key
+   - Optional web app URL (for `/api/category-resolve` resolver)
+   - Email/password to sign in and sync cards
 
 ## Notes
 
-- Current extension content script uses demo cards if user card sync is unavailable.
-- Category detection currently starts with domain heuristics and can be extended with AI + MCC fallback.
-- Recommendation logic returns top card + up to 3 alternatives within 10% of top value.
+- Extension syncs `user_cards` from Supabase to `chrome.storage.sync` after sign-in.
+- Content script logs recommendation events through the background service worker.
+- Category detection uses extension-local AI fallback and can call web API resolver (`/api/category-resolve`) when configured.

@@ -2,9 +2,11 @@ import {
   classifyCategoryWithAi,
   generateExplanationWithAi,
   recommendCards,
+  type CategoryPrediction,
   type CardCategory,
   type UserCard
 } from "@cardpilot/shared"
+import { getAuthConfig } from "./supabase"
 
 const WIDGET_ID = "cardpilot-widget"
 
@@ -44,6 +46,14 @@ function hasCheckoutForm(): boolean {
   return hasCardNumber && hasExp && hasCvv
 }
 
+function detectMerchantName(): string | undefined {
+  const ogSite = document.querySelector('meta[property="og:site_name"]')?.getAttribute("content")?.trim()
+  if (ogSite) return ogSite
+  const title = document.title?.trim()
+  if (!title) return undefined
+  return title.split("|")[0]?.trim()
+}
+
 function detectAmount(): number | undefined {
   const bodyText = document.body.innerText
   const matches = bodyText.match(/\$\s?([0-9,]+(?:\.[0-9]{2})?)/g)
@@ -81,10 +91,8 @@ async function createWidget() {
   const domain = window.location.hostname
   const amount = detectAmount()
   const cards = await loadUserCards()
-  const prediction = await classifyCategoryWithAi({
-    domain,
-    pageText: document.body.innerText.slice(0, 5000)
-  })
+  const pageText = document.body.innerText.slice(0, 5000)
+  const prediction = await resolveCategory(domain, pageText)
 
   const recommendation = recommendCards({
     category: prediction.category as CardCategory,
@@ -128,6 +136,41 @@ async function createWidget() {
       }
     })
   }
+
+  chrome.runtime.sendMessage({
+    type: "log_recommendation_event",
+    payload: {
+      merchantName: detectMerchantName(),
+      merchantDomain: domain,
+      detectedCategory: prediction.category,
+      confidence: prediction.confidence,
+      recommendedCardKey: recommendation.top.cardKey,
+      alternatives: recommendation.alternatives.map((card) => card.cardKey)
+    }
+  })
+}
+
+async function resolveCategory(domain: string, pageText: string): Promise<CategoryPrediction> {
+  const config = await getAuthConfig()
+  if (config?.appUrl) {
+    try {
+      const response = await fetch(`${config.appUrl.replace(/\/$/, "")}/api/category-resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain, pageText })
+      })
+      if (response.ok) {
+        const prediction = (await response.json()) as CategoryPrediction
+        if (prediction.category && typeof prediction.confidence === "number") {
+          return prediction
+        }
+      }
+    } catch {
+      // Fallback to local classifier.
+    }
+  }
+
+  return classifyCategoryWithAi({ domain, pageText })
 }
 
 function init() {

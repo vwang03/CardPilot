@@ -13,7 +13,8 @@ await mkdir(outdir, { recursive: true })
 const config = {
   entryPoints: {
     content: path.join(root, "src/content.ts"),
-    background: path.join(root, "src/background.ts")
+    background: path.join(root, "src/background.ts"),
+    popup: path.join(root, "src/popup.ts")
   },
   outdir,
   bundle: true,
@@ -27,8 +28,10 @@ if (watch) {
   const ctx = await context(config)
   await ctx.watch()
   await cp(path.join(root, "public/manifest.json"), path.join(outdir, "manifest.json"))
+  await cp(path.join(root, "public/popup.html"), path.join(outdir, "popup.html"))
   console.log("Watching extension files...")
 } else {
   await build(config)
   await cp(path.join(root, "public/manifest.json"), path.join(outdir, "manifest.json"))
+  await cp(path.join(root, "public/popup.html"), path.join(outdir, "popup.html"))
 }

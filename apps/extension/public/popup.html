@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CardPilot</title>
+    <style>
+      :root {
+        --bg: #fffdf8;
+        --text: #1f1f1f;
+        --muted: #6e6658;
+        --brand: #0f8a5f;
+        --border: #e4dccf;
+      }
+      body {
+        margin: 0;
+        padding: 12px;
+        width: 320px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Avenir Next", "Segoe UI", sans-serif;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 16px;
+      }
+      p {
+        margin: 6px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        margin-top: 8px;
+      }
+      input {
+        width: 100%;
+        margin-top: 4px;
+        padding: 8px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      button {
+        margin-top: 10px;
+        width: 100%;
+        border: 1px solid transparent;
+        background: var(--brand);
+        color: white;
+        border-radius: 8px;
+        padding: 9px;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: white;
+        color: var(--text);
+        border-color: var(--border);
+      }
+      #status {
+        min-height: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>CardPilot</h1>
+    <p>Sign in to sync your cards from the cloud.</p>
+
+    <label>
+      Supabase URL
+      <input id="supabase-url" type="text" placeholder="https://xxxx.supabase.co" />
+    </label>
+    <label>
+      Supabase anon key
+      <input id="supabase-anon" type="password" placeholder="supabase anon key" />
+    </label>
+    <label>
+      Web app URL (optional)
+      <input id="app-url" type="text" placeholder="https://your-web-app.com" />
+    </label>
+    <label>
+      Email
+      <input id="email" type="email" placeholder="you@example.com" />
+    </label>
+    <label>
+      Password
+      <input id="password" type="password" placeholder="********" />
+    </label>
+
+    <button id="sign-in">Sign in and sync cards</button>
+    <button id="sync-only" class="secondary">Sync cards</button>
+    <button id="sign-out" class="secondary">Sign out</button>
+    <p id="status"></p>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -10,7 +10,8 @@
     "type": "module"
   },
   "action": {
-    "default_title": "CardPilot"
+    "default_title": "CardPilot",
+    "default_popup": "popup.html"
   },
   "content_scripts": [
     {
