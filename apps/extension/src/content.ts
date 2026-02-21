@@ -48,11 +48,26 @@ function hasCheckoutForm(): boolean {
   for (const field of fields) {
     const key = `${field.name} ${field.id} ${field.getAttribute("autocomplete") ?? ""} ${field.getAttribute("placeholder") ?? ""}`.toLowerCase()
     if (/(card|cc|number)/.test(key)) hasCardNumber = true
-    if (/(exp|mm\/yy|expiry|expiration)/.test(key)) hasExp = true
-    if (/(cvv|cvc|security)/.test(key)) hasCvv = true
+    if (/(exp|mm\/yy|expiry|expiration|month|year)/.test(key)) hasExp = true
+    if (/(cvv|cvc|security|verification)/.test(key)) hasCvv = true
   }
 
-  return hasCardNumber && hasExp && hasCvv
+  const strictCardFormDetected = hasCardNumber && hasExp && hasCvv
+  if (strictCardFormDetected) return true
+
+  const checkoutPathSignal = /(checkout|payment|billing|pay|cart)/.test(window.location.pathname.toLowerCase())
+  const checkoutBodySignal = /(checkout|payment method|billing address|place order|complete purchase|credit card|debit card)/.test(
+    document.body.innerText.slice(0, 12000).toLowerCase()
+  )
+  const paymentIframeSignal = Array.from(document.querySelectorAll("iframe")).some((frame) => {
+    const src = (frame.getAttribute("src") ?? "").toLowerCase()
+    const title = (frame.getAttribute("title") ?? "").toLowerCase()
+    const name = (frame.getAttribute("name") ?? "").toLowerCase()
+    const combined = `${src} ${title} ${name}`
+    return /(payment|card|checkout|stripe|adyen|braintree|paypal|klarna)/.test(combined)
+  })
+
+  return Boolean(paymentIframeSignal || (checkoutPathSignal && checkoutBodySignal))
 }
 
 function detectMerchantName(): string | undefined {
