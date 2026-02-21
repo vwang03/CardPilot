@@ -4,7 +4,8 @@ import {
   getAuthConfig,
   getStoredSession,
   setAuthConfig,
-  signInWithEmail
+  signInWithEmail,
+  signInWithGoogle
 } from "./supabase"
 
 const statusEl = document.getElementById("status") as HTMLParagraphElement
@@ -39,6 +40,18 @@ document.getElementById("sign-in")?.addEventListener("click", async () => {
     setStatus(`Signed in. Synced ${cards.length} cards.`)
   } catch (error) {
     setStatus(error instanceof Error ? error.message : "Sign-in failed")
+  }
+})
+
+document.getElementById("google-sign-in")?.addEventListener("click", async () => {
+  setStatus("Opening Google sign-in...")
+  try {
+    await storeConfigFromInputs()
+    await signInWithGoogle()
+    const cards = await fetchAndStoreUserCards()
+    setStatus(`Signed in with Google. Synced ${cards.length} cards.`)
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : "Google sign-in failed")
   }
 })
 

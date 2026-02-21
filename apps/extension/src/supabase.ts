@@ -83,6 +83,87 @@ export async function signInWithEmail(email: string, password: string) {
   return data.user
 }
 
+function parseTokensFromRedirect(redirectUrl: string): {
+  accessToken: string
+  refreshToken: string
+  expiresAt?: number
+} {
+  const parsed = new URL(redirectUrl)
+  const hash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash
+  const params = new URLSearchParams(hash)
+  const accessToken = params.get("access_token")
+  const refreshToken = params.get("refresh_token")
+  const expiresIn = Number(params.get("expires_in"))
+
+  if (!accessToken || !refreshToken) {
+    throw new Error("OAuth redirect did not include access or refresh token")
+  }
+
+  return {
+    accessToken,
+    refreshToken,
+    expiresAt: Number.isFinite(expiresIn) ? Math.floor(Date.now() / 1000) + expiresIn : undefined
+  }
+}
+
+async function launchGoogleWebAuth(url: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    chrome.identity.launchWebAuthFlow(
+      {
+        url,
+        interactive: true
+      },
+      (callbackUrl) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message))
+          return
+        }
+        if (!callbackUrl) {
+          reject(new Error("Google sign-in was cancelled"))
+          return
+        }
+        resolve(callbackUrl)
+      }
+    )
+  })
+}
+
+export async function signInWithGoogle() {
+  const config = await getAuthConfig()
+  if (!config) throw new Error("Missing Supabase config in extension popup")
+
+  const client = createClient(config.supabaseUrl, config.supabaseAnonKey)
+  const redirectTo = chrome.identity.getRedirectURL()
+  const { data, error } = await client.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true
+    }
+  })
+
+  if (error || !data?.url) {
+    throw new Error(error?.message ?? "Failed to initialize Google sign-in")
+  }
+
+  const callbackUrl = await launchGoogleWebAuth(data.url)
+  const tokens = parseTokensFromRedirect(callbackUrl)
+  const { data: userData, error: userError } = await client.auth.getUser(tokens.accessToken)
+  if (userError || !userData.user) {
+    throw new Error(userError?.message ?? "Could not load user after Google sign-in")
+  }
+
+  await setStoredSession({
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: tokens.expiresAt,
+    userId: userData.user.id,
+    email: userData.user.email
+  })
+
+  return userData.user
+}
+
 export async function fetchAndStoreUserCards() {
   const config = await getAuthConfig()
   const session = await getStoredSession()
