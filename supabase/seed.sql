@@ -27,3 +27,21 @@ on conflict (card_key) do update set
   reward_currency = excluded.reward_currency,
   multipliers = excluded.multipliers,
   active = true;
+
+insert into public.merchant_category_map (merchant_domain, merchant_name, category, confidence, source)
+values
+  ('amazon.com', 'Amazon', 'online_retail', 0.99, 'override'),
+  ('walmart.com', 'Walmart', 'online_retail', 0.99, 'override'),
+  ('target.com', 'Target', 'online_retail', 0.99, 'override'),
+  ('bestbuy.com', 'Best Buy', 'online_retail', 0.99, 'override'),
+  ('costco.com', 'Costco', 'grocery', 0.99, 'override'),
+  ('ebay.com', 'eBay', 'online_retail', 0.99, 'override'),
+  ('etsy.com', 'Etsy', 'online_retail', 0.99, 'override'),
+  ('homedepot.com', 'Home Depot', 'other', 0.99, 'override'),
+  ('nike.com', 'Nike', 'online_retail', 0.99, 'override'),
+  ('wayfair.com', 'Wayfair', 'online_retail', 0.99, 'override')
+on conflict (merchant_domain) do update set
+  merchant_name = excluded.merchant_name,
+  category = excluded.category,
+  confidence = excluded.confidence,
+  source = excluded.source;

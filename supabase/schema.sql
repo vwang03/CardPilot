@@ -41,6 +41,9 @@ create table if not exists public.merchant_category_map (
   created_at timestamptz not null default now()
 );
 
+create unique index if not exists merchant_category_map_domain_key
+  on public.merchant_category_map (merchant_domain);
+
 create table if not exists public.recommendation_events (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references auth.users(id) on delete set null,

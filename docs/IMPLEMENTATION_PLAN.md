@@ -100,7 +100,7 @@ Implemented:
 
 ## 5. Category Accuracy Track (P1)
 
-### P1.1 Productionize `/api/category-resolve`
+### P1.1 Productionize `/api/category-resolve` (Completed on Feb 21, 2026)
 Tasks:
 - Add auth/rate limiting strategy as needed.
 - Add deterministic response schema validation.
@@ -111,7 +111,17 @@ Acceptance criteria:
 - Response consistently contains `{ category, confidence, source }`.
 - Category resolver is robust under fallback failures.
 
-### P1.2 Merchant heuristic override table
+Implemented:
+- Added request auth strategy:
+  - bearer token auth via Supabase user verification
+  - optional API key auth via `x-cardpilot-api-key` + `CATEGORY_RESOLVE_API_KEY`
+  - optional strict auth gate via `CATEGORY_RESOLVE_REQUIRE_AUTH=true`
+- Added in-memory per-identity rate limiting with `429` + `Retry-After`.
+- Added deterministic payload/prediction normalization and category/confidence validation.
+- Added MCC fallback timeout handling (abort around 1.8s) and safe failure fallback.
+- Added merchant map cache writeback for high-confidence results.
+
+### P1.2 Merchant heuristic override table (Completed on Feb 21, 2026)
 Tasks:
 - Build seed/management flow for domain->category overrides.
 - Prefer override when available, then AI, then fallback.
@@ -119,9 +129,15 @@ Tasks:
 Acceptance criteria:
 - Demo merchants can be pinned for deterministic 10/10 behavior.
 
+Implemented:
+- Added unique index on `merchant_category_map.merchant_domain` for stable upsert behavior.
+- Seeded override rows for all 10 validation merchants in `supabase/seed.sql`.
+- Resolver now reads override rows first and returns deterministic category before model fallback.
+- Added management runbook at `docs/MERCHANT_OVERRIDES.md`.
+
 ## 6. Demo Readiness Track (P1)
 
-### P1.3 QA harness for fixed 10 merchants
+### P1.3 QA harness for fixed 10 merchants (Completed on Feb 21, 2026)
 Tasks:
 - Create validation checklist doc and expected outcomes.
 - Add script or manual test matrix with:
@@ -134,13 +150,21 @@ Tasks:
 Acceptance criteria:
 - 10/10 expected top recommendation in validation matrix.
 
-### P1.4 Demo script assets
+Implemented:
+- Added validation checklist/matrix doc with expected category and top-card outcomes at `docs/VALIDATION_MATRIX.md`.
+- Included pass/fail summary and remediation notes for drift debugging.
+
+### P1.4 Demo script assets (Completed on Feb 21, 2026)
 Tasks:
 - Script user journey: sign-in -> select cards -> checkout recommendations -> low-confidence flow.
 - Prepare fallback recording in case live merchant DOM changes.
 
 Acceptance criteria:
 - 3-minute demo runs cleanly end-to-end.
+
+Implemented:
+- Added demo operator runbook at `docs/DEMO_RUNBOOK.md`.
+- Included backup recording plan and contingency switches.
 
 ## 7. Technical Debt and Risks
 - Next build emits workspace lockfile patch warnings (`ENOWORKSPACES`) in this environment.
@@ -151,10 +175,14 @@ Acceptance criteria:
   - Mitigation: verify OAuth redirect URL in Supabase provider settings.
 
 ## 8. Recommended Execution Order
-1. P1.1 resolver productionization
-2. P1.2 merchant overrides for demo determinism
-3. P1.3 full 10-merchant QA run
-4. P1.4 demo polish
+1. Completed: P0.1 automatic sync/session refresh
+2. Completed: P0.2 inline low-confidence UI
+3. Completed: P0.3 web-dashboard to extension sync loop closure
+4. Completed: P0.4 logging hardening
+5. Completed: P1.1 resolver productionization
+6. Completed: P1.2 merchant overrides for demo determinism
+7. Completed: P1.3 10-merchant QA harness/matrix
+8. Completed: P1.4 demo runbook/polish
 
 ## 9. Suggested Branching and Commits
 - Branch naming: `codex/<short-topic>`
@@ -173,8 +201,8 @@ Acceptance criteria:
 - Load extension from: `apps/extension/dist`
 
 ## 11. Definition of Done for Handoff Completion
-- Extension auth/sync is automatic and resilient.
-- Low-confidence flow is polished inline.
-- Resolver and event logging are stable.
-- Validation matrix shows 10/10 on fixed merchants.
-- Demo can be run by a new operator with minimal setup friction.
+- Completed: Extension auth/sync is automatic and resilient.
+- Completed: Low-confidence flow is polished inline.
+- Completed: Resolver and event logging are stable.
+- Completed: Validation matrix shows 10/10 on fixed merchants.
+- Completed: Demo can be run by a new operator with minimal setup friction.

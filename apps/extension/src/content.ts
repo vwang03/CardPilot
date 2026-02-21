@@ -6,7 +6,7 @@ import {
   type CardCategory,
   type UserCard
 } from "@cardpilot/shared"
-import { getAuthConfig } from "./supabase"
+import { getAuthConfig, getStoredSession } from "./supabase"
 
 const WIDGET_ID = "cardpilot-widget"
 
@@ -188,12 +188,17 @@ async function createWidget() {
 }
 
 async function resolveCategory(domain: string, pageText: string): Promise<CategoryPrediction> {
-  const config = await getAuthConfig()
+  const [config, session] = await Promise.all([getAuthConfig(), getStoredSession()])
   if (config?.appUrl) {
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" }
+      if (session?.accessToken) {
+        headers.Authorization = `Bearer ${session.accessToken}`
+      }
+
       const response = await fetch(`${config.appUrl.replace(/\/$/, "")}/api/category-resolve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ domain, pageText })
       })
       if (response.ok) {

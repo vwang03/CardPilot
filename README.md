@@ -16,6 +16,10 @@ CardPilot helps shoppers optimize their credit cards at checkout.
 2. Configure web environment variables in `apps/web/.env.local`:
    - `NEXT_PUBLIC_SUPABASE_URL=...`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY=...`
+   - `SUPABASE_SERVICE_ROLE_KEY=...` (required for resolver cache/override DB writes)
+   - Optional: `CATEGORY_RESOLVE_REQUIRE_AUTH=true` to require bearer/API key auth
+   - Optional: `CATEGORY_RESOLVE_API_KEY=...` to allow API key auth via `x-cardpilot-api-key`
+   - Optional: `MCC_FALLBACK_URL=...` for external MCC resolver fallback
 3. Run web app:
    - `npm run dev:web`
 4. Build extension:
@@ -33,3 +37,4 @@ CardPilot helps shoppers optimize their credit cards at checkout.
 - Extension syncs `user_cards` from Supabase to `chrome.storage.sync` after sign-in.
 - Content script logs recommendation events through the background service worker.
 - Category detection uses extension-local AI fallback and can call web API resolver (`/api/category-resolve`) when configured.
+- Resolver precedence: merchant override -> AI -> MCC fallback -> heuristic.

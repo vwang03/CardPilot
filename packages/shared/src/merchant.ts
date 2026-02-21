@@ -3,7 +3,7 @@ import type { CardCategory } from "./types"
 export interface CategoryPrediction {
   category: CardCategory
   confidence: number
-  source: "heuristic" | "mcc_api" | "ai"
+  source: "heuristic" | "mcc_api" | "ai" | "override" | "cache"
 }
 
 const DOMAIN_CATEGORY_RULES: Record<string, CardCategory> = {
