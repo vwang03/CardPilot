@@ -1,0 +1,146 @@
+import {
+  classifyCategoryWithAi,
+  generateExplanationWithAi,
+  recommendCards,
+  type CardCategory,
+  type UserCard
+} from "@cardpilot/shared"
+
+const WIDGET_ID = "cardpilot-widget"
+
+const demoCards: UserCard[] = [
+  { cardKey: "chase_sapphire_reserve" },
+  { cardKey: "chase_freedom_unlimited" },
+  { cardKey: "amex_gold" }
+]
+
+async function loadUserCards(): Promise<UserCard[]> {
+  const data = await chrome.storage.sync.get("userCards")
+  const cards = data.userCards
+  if (!Array.isArray(cards) || cards.length === 0) return demoCards
+
+  return cards
+    .filter((card): card is UserCard => Boolean(card?.cardKey))
+    .map((card) => ({
+      cardKey: card.cardKey,
+      nickname: card.nickname,
+      customMultipliers: card.customMultipliers
+    }))
+}
+
+function hasCheckoutForm(): boolean {
+  const fields = Array.from(document.querySelectorAll("input"))
+  let hasCardNumber = false
+  let hasExp = false
+  let hasCvv = false
+
+  for (const field of fields) {
+    const key = `${field.name} ${field.id} ${field.getAttribute("autocomplete") ?? ""} ${field.getAttribute("placeholder") ?? ""}`.toLowerCase()
+    if (/(card|cc|number)/.test(key)) hasCardNumber = true
+    if (/(exp|mm\/yy|expiry|expiration)/.test(key)) hasExp = true
+    if (/(cvv|cvc|security)/.test(key)) hasCvv = true
+  }
+
+  return hasCardNumber && hasExp && hasCvv
+}
+
+function detectAmount(): number | undefined {
+  const bodyText = document.body.innerText
+  const matches = bodyText.match(/\$\s?([0-9,]+(?:\.[0-9]{2})?)/g)
+  if (!matches || matches.length === 0) return undefined
+  const last = matches[matches.length - 1]
+  const numeric = Number(last.replace(/[^0-9.]/g, ""))
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined
+}
+
+function makeWidgetContainer(): HTMLElement {
+  const container = document.createElement("aside")
+  container.id = WIDGET_ID
+  container.style.position = "fixed"
+  container.style.right = "20px"
+  container.style.bottom = "20px"
+  container.style.width = "320px"
+  container.style.background = "#fffdf8"
+  container.style.border = "1px solid #e5dccf"
+  container.style.borderRadius = "12px"
+  container.style.padding = "14px"
+  container.style.zIndex = "2147483647"
+  container.style.boxShadow = "0 10px 24px rgba(0,0,0,0.12)"
+  container.style.fontFamily = "Avenir Next, Segoe UI, sans-serif"
+  return container
+}
+
+async function createWidget() {
+  const existing = document.getElementById(WIDGET_ID)
+  if (existing) existing.remove()
+
+  const container = makeWidgetContainer()
+  container.innerHTML = "<strong>CardPilot</strong><p style='margin-top:10px'>Analyzing checkout...</p>"
+  document.body.appendChild(container)
+
+  const domain = window.location.hostname
+  const amount = detectAmount()
+  const cards = await loadUserCards()
+  const prediction = await classifyCategoryWithAi({
+    domain,
+    pageText: document.body.innerText.slice(0, 5000)
+  })
+
+  const recommendation = recommendCards({
+    category: prediction.category as CardCategory,
+    confidence: prediction.confidence,
+    amount,
+    cards
+  })
+
+  const explanation = await generateExplanationWithAi({
+    recommendation,
+    category: prediction.category,
+    confidence: prediction.confidence
+  })
+
+  const lowConfidence = prediction.confidence < 0.8
+  const badge = lowConfidence
+    ? `<span style="background:#fff1c8;color:#5f4d00;padding:2px 8px;border-radius:999px;font-size:12px;">Low confidence (${Math.round(prediction.confidence * 100)}%)</span>`
+    : `<span style="background:#dff6e4;color:#0b5d31;padding:2px 8px;border-radius:999px;font-size:12px;">High confidence</span>`
+
+  const alternativesMarkup = recommendation.alternatives
+    .map((alt) => `<li>${alt.displayName}: $${alt.estimatedValueUsd.toFixed(2)}</li>`)
+    .join("")
+
+  container.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <strong style="font-size:16px;">CardPilot</strong>
+      ${badge}
+    </div>
+    <p style="margin:10px 0 6px;font-size:14px;line-height:1.35;">${explanation}</p>
+    <div style="font-size:13px;color:#6e6658;">Top card: <strong>${recommendation.top.displayName}</strong></div>
+    <div style="font-size:13px;color:#6e6658;">Estimated value: <strong>$${recommendation.top.estimatedValueUsd.toFixed(2)}</strong></div>
+    ${recommendation.alternatives.length > 0 ? `<div style="margin-top:8px;font-size:13px;"><strong>Also strong:</strong><ul style="margin:6px 0 0 18px;padding:0;">${alternativesMarkup}</ul></div>` : ""}
+    ${prediction.confidence < 0.6 ? `<button id="cardpilot-confirm" style="margin-top:10px;background:#0f8a5f;color:#fff;border:none;padding:8px 10px;border-radius:8px;cursor:pointer;">Confirm purchase category</button>` : ""}
+  `
+
+  if (prediction.confidence < 0.6) {
+    container.querySelector("#cardpilot-confirm")?.addEventListener("click", () => {
+      const answer = prompt("What category best matches this purchase? (travel, dining, grocery, gas, online_retail, other)")
+      if (answer) {
+        container.querySelector("p")!.textContent = `Category confirmed as ${answer}. Recommendation refreshed on next checkout update.`
+      }
+    })
+  }
+}
+
+function init() {
+  if (!hasCheckoutForm()) return
+  void createWidget()
+}
+
+init()
+
+const observer = new MutationObserver(() => {
+  if (!document.getElementById(WIDGET_ID) && hasCheckoutForm()) {
+    void createWidget()
+  }
+})
+
+observer.observe(document.documentElement, { childList: true, subtree: true })

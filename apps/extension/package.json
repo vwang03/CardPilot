@@ -1,0 +1,21 @@
+{
+  "name": "@cardpilot/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "echo 'no-op'"
+  },
+  "dependencies": {
+    "@cardpilot/shared": "0.1.0",
+    "@supabase/supabase-js": "^2.49.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.37",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3"
+  }
+}

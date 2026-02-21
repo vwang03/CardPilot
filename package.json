@@ -1,0 +1,16 @@
+{
+  "name": "cardpilot-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -ws",
+    "dev:web": "npm run dev -w @cardpilot/web",
+    "dev:extension": "npm run dev -w @cardpilot/extension",
+    "lint": "npm run lint -ws",
+    "typecheck": "npm run typecheck -ws"
+  }
+}
