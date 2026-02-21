@@ -16,6 +16,15 @@ const demoCards: UserCard[] = [
   { cardKey: "amex_gold" }
 ]
 
+const CATEGORY_OPTIONS: Array<{ value: CardCategory; label: string }> = [
+  { value: "travel", label: "Travel" },
+  { value: "dining", label: "Dining" },
+  { value: "grocery", label: "Grocery" },
+  { value: "gas", label: "Gas" },
+  { value: "online_retail", label: "Online retail" },
+  { value: "other", label: "Other" }
+]
+
 async function loadUserCards(): Promise<UserCard[]> {
   const data = await chrome.storage.sync.get("userCards")
   const cards = data.userCards
@@ -80,6 +89,26 @@ function makeWidgetContainer(): HTMLElement {
   return container
 }
 
+function renderCategoryChoices(container: HTMLElement, onConfirm: (category: CardCategory) => void) {
+  const chooser = container.querySelector("#cardpilot-category-choices")
+  if (!chooser) return
+
+  for (const option of CATEGORY_OPTIONS) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.textContent = option.label
+    button.dataset.category = option.value
+    button.style.border = "1px solid #d9d0c4"
+    button.style.borderRadius = "999px"
+    button.style.padding = "4px 8px"
+    button.style.background = "#fff"
+    button.style.cursor = "pointer"
+    button.style.fontSize = "12px"
+    button.addEventListener("click", () => onConfirm(option.value))
+    chooser.appendChild(button)
+  }
+}
+
 async function createWidget() {
   const existing = document.getElementById(WIDGET_ID)
   if (existing) existing.remove()
@@ -92,62 +121,70 @@ async function createWidget() {
   const amount = detectAmount()
   const cards = await loadUserCards()
   const pageText = document.body.innerText.slice(0, 5000)
-  const prediction = await resolveCategory(domain, pageText)
+  const basePrediction = await resolveCategory(domain, pageText)
 
-  const recommendation = recommendCards({
-    category: prediction.category as CardCategory,
-    confidence: prediction.confidence,
-    amount,
-    cards
-  })
+  const runRecommendation = async (prediction: CategoryPrediction, confirmedCategory?: CardCategory) => {
+    const recommendation = recommendCards({
+      category: prediction.category,
+      confidence: prediction.confidence,
+      amount,
+      cards
+    })
 
-  const explanation = await generateExplanationWithAi({
-    recommendation,
-    category: prediction.category,
-    confidence: prediction.confidence
-  })
+    const explanation = await generateExplanationWithAi({
+      recommendation,
+      category: prediction.category,
+      confidence: prediction.confidence
+    })
 
-  const lowConfidence = prediction.confidence < 0.8
-  const badge = lowConfidence
-    ? `<span style="background:#fff1c8;color:#5f4d00;padding:2px 8px;border-radius:999px;font-size:12px;">Low confidence (${Math.round(prediction.confidence * 100)}%)</span>`
-    : `<span style="background:#dff6e4;color:#0b5d31;padding:2px 8px;border-radius:999px;font-size:12px;">High confidence</span>`
+    const lowConfidence = prediction.confidence < 0.8
+    const badge = lowConfidence
+      ? `<span style="background:#fff1c8;color:#5f4d00;padding:2px 8px;border-radius:999px;font-size:12px;">Low confidence (${Math.round(prediction.confidence * 100)}%)</span>`
+      : `<span style="background:#dff6e4;color:#0b5d31;padding:2px 8px;border-radius:999px;font-size:12px;">High confidence</span>`
 
-  const alternativesMarkup = recommendation.alternatives
-    .map((alt) => `<li>${alt.displayName}: $${alt.estimatedValueUsd.toFixed(2)}</li>`)
-    .join("")
+    const alternativesMarkup = recommendation.alternatives
+      .map((alt) => `<li>${alt.displayName}: $${alt.estimatedValueUsd.toFixed(2)}</li>`)
+      .join("")
 
-  container.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-      <strong style="font-size:16px;">CardPilot</strong>
-      ${badge}
-    </div>
-    <p style="margin:10px 0 6px;font-size:14px;line-height:1.35;">${explanation}</p>
-    <div style="font-size:13px;color:#6e6658;">Top card: <strong>${recommendation.top.displayName}</strong></div>
-    <div style="font-size:13px;color:#6e6658;">Estimated value: <strong>$${recommendation.top.estimatedValueUsd.toFixed(2)}</strong></div>
-    ${recommendation.alternatives.length > 0 ? `<div style="margin-top:8px;font-size:13px;"><strong>Also strong:</strong><ul style="margin:6px 0 0 18px;padding:0;">${alternativesMarkup}</ul></div>` : ""}
-    ${prediction.confidence < 0.6 ? `<button id="cardpilot-confirm" style="margin-top:10px;background:#0f8a5f;color:#fff;border:none;padding:8px 10px;border-radius:8px;cursor:pointer;">Confirm purchase category</button>` : ""}
-  `
+    const confirmedText = confirmedCategory
+      ? `<div style="margin-top:8px;font-size:12px;color:#0b5d31;">Category confirmed: <strong>${confirmedCategory.replace("_", " ")}</strong></div>`
+      : ""
 
-  if (prediction.confidence < 0.6) {
-    container.querySelector("#cardpilot-confirm")?.addEventListener("click", () => {
-      const answer = prompt("What category best matches this purchase? (travel, dining, grocery, gas, online_retail, other)")
-      if (answer) {
-        container.querySelector("p")!.textContent = `Category confirmed as ${answer}. Recommendation refreshed on next checkout update.`
+    const showChoices = prediction.confidence < 0.6 && !confirmedCategory
+
+    container.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong style="font-size:16px;">CardPilot</strong>
+        ${badge}
+      </div>
+      <p style="margin:10px 0 6px;font-size:14px;line-height:1.35;">${explanation}</p>
+      <div style="font-size:13px;color:#6e6658;">Top card: <strong>${recommendation.top.displayName}</strong></div>
+      <div style="font-size:13px;color:#6e6658;">Estimated value: <strong>$${recommendation.top.estimatedValueUsd.toFixed(2)}</strong></div>
+      ${recommendation.alternatives.length > 0 ? `<div style="margin-top:8px;font-size:13px;"><strong>Also strong:</strong><ul style="margin:6px 0 0 18px;padding:0;">${alternativesMarkup}</ul></div>` : ""}
+      ${showChoices ? `<div style="margin-top:10px;"><div style="font-size:12px;margin-bottom:6px;color:#6e6658;">Confirm purchase category</div><div id="cardpilot-category-choices" style="display:flex;flex-wrap:wrap;gap:6px;"></div></div>` : ""}
+      ${confirmedText}
+    `
+
+    if (showChoices) {
+      renderCategoryChoices(container, (category) => {
+        void runRecommendation({ category, confidence: 1, source: "ai" }, category)
+      })
+    }
+
+    chrome.runtime.sendMessage({
+      type: "log_recommendation_event",
+      payload: {
+        merchantName: detectMerchantName(),
+        merchantDomain: domain,
+        detectedCategory: confirmedCategory ?? prediction.category,
+        confidence: prediction.confidence,
+        recommendedCardKey: recommendation.top.cardKey,
+        alternatives: recommendation.alternatives.map((card) => card.cardKey)
       }
     })
   }
 
-  chrome.runtime.sendMessage({
-    type: "log_recommendation_event",
-    payload: {
-      merchantName: detectMerchantName(),
-      merchantDomain: domain,
-      detectedCategory: prediction.category,
-      confidence: prediction.confidence,
-      recommendedCardKey: recommendation.top.cardKey,
-      alternatives: recommendation.alternatives.map((card) => card.cardKey)
-    }
-  })
+  await runRecommendation(basePrediction)
 }
 
 async function resolveCategory(domain: string, pageText: string): Promise<CategoryPrediction> {

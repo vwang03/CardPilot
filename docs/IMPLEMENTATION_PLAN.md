@@ -19,7 +19,7 @@ Take current MVP scaffold to demo-ready product with reliable auth sync, categor
 
 ## 4. Immediate Next Steps (P0)
 
-### P0.1 Automatic card sync and session refresh in extension
+### P0.1 Automatic card sync and session refresh in extension (Completed on Feb 21, 2026)
 Why:
 - Current sync requires manual popup interaction.
 
@@ -35,7 +35,13 @@ Acceptance criteria:
 - Signed-in user gets latest cards without opening popup.
 - Expired sessions are handled without crashing content script.
 
-### P0.2 Replace low-confidence prompt placeholder UX
+Implemented:
+- Added background sync on install/startup plus repeating 6-hour alarm.
+- Added session refresh before sync/API work; expired/invalid refresh clears extension session safely.
+- Added sync status persistence (`cardSyncState`) and popup surfacing of last sync.
+- Added popup -> background sync message (`sync_cards`) for immediate refresh.
+
+### P0.2 Replace low-confidence prompt placeholder UX (Completed on Feb 21, 2026)
 Why:
 - `prompt(...)` is not polished and brittle.
 
@@ -49,7 +55,12 @@ Acceptance criteria:
 - No browser prompt dialogs in recommendation flow.
 - Low-confidence interactions stay inside widget.
 
-### P0.3 Close web-dashboard to extension sync loop
+Implemented:
+- Replaced `prompt(...)` with inline category chips in the floating widget.
+- Added quick-select options: travel, dining, grocery, gas, online retail, other.
+- Confirmation immediately recomputes recommendation and explanation in-widget.
+
+### P0.3 Close web-dashboard to extension sync loop (Mostly completed on Feb 21, 2026)
 Why:
 - Dashboard saves to Supabase, but extension should react to changes quickly.
 
@@ -60,7 +71,15 @@ Tasks:
 Acceptance criteria:
 - User updating cards on web can get refreshed extension recommendations without confusion.
 
-### P0.4 Harden recommendation event logging
+Implemented:
+- Added `profiles.profile_version` schema field for stale-cache detection.
+- Dashboard now updates `profile_version` on card save and tells user how to trigger immediate extension refresh.
+- Extension popup checks remote `profile_version` vs cached local version and prompts user to sync when stale.
+
+Remaining:
+- Optional: background-triggered proactive stale check outside popup lifecycle.
+
+### P0.4 Harden recommendation event logging (Completed on Feb 21, 2026)
 Why:
 - Logging should be resilient and measurable.
 
@@ -72,6 +91,12 @@ Tasks:
 Acceptance criteria:
 - Failed log attempts do not break recommendation rendering.
 - Event table gets stable data with lower duplication.
+
+Implemented:
+- Added background queue for recommendation events with persisted storage.
+- Added bounded retry/backoff via alarm-driven flush.
+- Added dedupe guard for repeated domain/category/recommended-card events in a short window.
+- Logging failures are isolated from content rendering path.
 
 ## 5. Category Accuracy Track (P1)
 
@@ -126,13 +151,10 @@ Acceptance criteria:
   - Mitigation: verify OAuth redirect URL in Supabase provider settings.
 
 ## 8. Recommended Execution Order
-1. P0.1 automatic sync/session refresh
-2. P0.2 inline low-confidence UI
-3. P0.4 logging hardening
-4. P1.1 resolver productionization
-5. P1.2 merchant overrides for demo determinism
-6. P1.3 full 10-merchant QA run
-7. P1.4 demo polish
+1. P1.1 resolver productionization
+2. P1.2 merchant overrides for demo determinism
+3. P1.3 full 10-merchant QA run
+4. P1.4 demo polish
 
 ## 9. Suggested Branching and Commits
 - Branch naming: `codex/<short-topic>`

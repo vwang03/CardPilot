@@ -6,6 +6,9 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
+alter table public.profiles
+  add column if not exists profile_version bigint not null default 0;
+
 create table if not exists public.cards_catalog (
   id uuid primary key default gen_random_uuid(),
   card_key text unique not null,

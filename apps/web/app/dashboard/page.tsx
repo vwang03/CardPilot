@@ -109,7 +109,23 @@ export default function DashboardPage() {
       }
     }
 
-    setStatus("Cards saved.")
+    const { error: profileError } = await supabase
+      .from("profiles")
+      .upsert(
+        {
+          id: userId,
+          email: sessionData.session?.user.email ?? null,
+          profile_version: Date.now()
+        } as never,
+        { onConflict: "id" }
+      )
+
+    if (profileError) {
+      setStatus(`Cards saved, but profile version update failed: ${profileError.message}`)
+      return
+    }
+
+    setStatus("Cards saved. Open the extension popup and click Sync now to refresh immediately.")
   }
 
   return (
